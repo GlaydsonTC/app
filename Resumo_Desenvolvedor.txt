@@ -1,0 +1,156 @@
+=========================================================
+ GUIA DO DESENVOLVEDOR: MATRIZ DE ADERENCIA - CONEXAO
+=========================================================
+
+--- 1. INTRODUCAO E OBJETIVO ---
+
+Bem-vindo ao projeto "Matriz de Aderencia - Conexao"!
+
+Esta e uma aplicacao web desenvolvida em Streamlit (Python) com o objetivo de auxiliar na analise e definicao do conjunto ideal de KPIs (Indicadores Chave de Desempenho) para cada Unidade Estrategica (UE) da organizacao.
+
+Principais Funcionalidades:
+* Visualizacao de KPIs em uma matriz 4D (X=Capacidades, Y=Responsabilidade UE, Tamanho=Direcionadores, Cor=Prioridade Direcionador).
+* Calculo de um "Score Estrategico" que mede a aderencia do conjunto de KPIs selecionado aos Direcionadores e Capacidades corporativas, considerando pesos (multiplicadores).
+* Simulacao interativa: permite selecionar/desmarcar KPIs e ver o impacto imediato no grafico e no score.
+* Configuracao de parametros: ajuste de multiplicadores, marcacao de direcionadores como priorizados e definicao das linhas dos quadrantes.
+* Persistencia de dados em SQLite, com logica de auditoria (versionamento por status ON/OFF).
+
+--- 2. TECNOLOGIAS UTILIZADAS ---
+
+* Linguagem: Python 3.x
+* Framework Web: Streamlit
+* Manipulacao de Dados: Pandas
+* Graficos: Plotly Express / Plotly Graph Objects
+* Banco de Dados: SQLite
+* Parsing de Texto: Regex (modulo `re` do Python)
+* Gerenciamento de Pacotes: Pip (ver `requirements.txt`)
+
+--- 3. ESTRUTURA DO PROJETO ---
+
+A estrutura principal do projeto esta organizada da seguinte forma:
+
+app/
+|-- 1_Home.py               # Pagina inicial/introducao da aplicacao Streamlit.
+|-- requirements.txt        # Lista de dependencias Python.
+|-- data/                   # Arquivos relacionados a dados.
+|   |-- __init__.py
+|   |-- ingest_data.py      # Script (EXECUTAR UMA VEZ) para ler o Excel/CSV,
+|   |                       # processar os dados e popular o banco SQLite inicial.
+|   |-- matriz_aderencia.db # Arquivo do banco de dados SQLite (criado pelo ingest_data.py).
+|   `-- [arquivo excel/csv] # Fonte de dados original (ex: analise_final_4_alterada.xlsx).
+|-- pages/                  # Paginas secundarias da aplicacao Streamlit.
+|   |-- 2_Configuracoes.py  # Pagina para editar Multiplicadores, Priorizacao e Linhas.
+|   |-- 3_Matriz_Aderencia.py # Pagina principal com o grafico e a interacao.
+|   `-- __init__.py
+`-- utils/                  # Modulos com funcoes auxiliares.
+    |-- __init__.py
+    |-- data_processing.py  # Funcoes para calculos (scores, cobertura, jitter),
+    |                       # mapeamentos (niveis, cores) e logica de negocio.
+    `-- db_utils.py         # Funcoes para interagir com o banco SQLite (CRUD,
+                            # queries especificas, logica de versionamento).
+
+--- 4. COMPONENTES CHAVE E LOGICA ---
+
+4.1. Ingestao de Dados (`data/ingest_data.py`)
+    * Leitura do Excel: Usa Pandas para carregar a planilha fonte.
+    * Parsing de Texto: Funcoes `parse_*_block` usam Regex para extrair informacoes das colunas de analise (analise_pd, analise_responsabilidade, etc.). ATENCAO: Estes Regex sao sensiveis a formatacao do texto no Excel. A versao atual usa `splitlines()` para processar linha a linha.
+    * Populacao Inicial do DB:
+        * Chama `db_utils.create_tables()` para garantir a estrutura correta.
+        * Insere registros unicos nas tabelas de dimensao (kpis, ues, direcionadores, capacidades, pd_kpis).
+        * Insere todos os scores de alinhamento na tabela `kpi_alignments`.
+        * Gera Recomendacoes Iniciais (Mock): Popula `ue_kpi_recommendations` com associacoes aleatorias entre UEs e KPIs, priorizando KPIs com alinhamento M/A com a responsabilidade da UE, garantindo minimos (MIN_KPIS_PER_UE, MIN_UES_PER_KPI).
+        * Insere Multiplicadores Padrao: Popula `multipliers` com valor 1.0 para CADA direcionador e CADA capacidade.
+        * Insere Linhas de Quadrante Padrao.
+    * IMPORTANTE: Este script DEVE ser executado sempre que a estrutura do DB mudar (`db_utils.create_tables`) ou quando os dados fonte (Excel) forem atualizados. E crucial APAGAR o arquivo `.db` antigo antes de executar.
+
+4.2. Banco de Dados e Versionamento (`utils/db_utils.py`)
+    * Usa SQLite (`matriz_aderencia.db`).
+    * Auditabilidade/Versionamento: A maioria das tabelas possui `created_at`, `updated_at`, `updated_by`, `status`.
+        * Novos registros sao inseridos com `status='ON'`.
+        * Atualizacoes (funcao `update_record_by_pk`) marcam o registro antigo como `status='OFF'` e inserem um novo registro com `status='ON'` e os dados atualizados (mantendo o `created_at` original).
+        * Funcoes de leitura geralmente filtram por `status='ON'`.
+    * Funcoes Principais:
+        * `create_tables()`: Define a estrutura de todas as tabelas.
+        * `add_record()`, `update_record_by_pk()`: Funcoes genericas para CRUD com versionamento.
+        * `get_active_*_df()`: Funcoes para carregar DataFrames de dados ativos (KPIs, UEs, etc.) para as paginas Streamlit. Usam `@st.cache_data`.
+        * `get_*_dict()`: Funcoes para carregar dados de configuracao (multiplicadores, linhas, detalhes de direcionadores/capacidades) em dicionarios para uso nos calculos. Usam `@st.cache_data`.
+        * `get_latest_simulation()`, `save_simulation()`: Logica para carregar e salvar os estados de selecao de KPIs (parciais ou finais).
+
+4.3. Calculos (`utils/data_processing.py`)
+    * `calculate_kpi_metrics_for_plotting()`:
+        * Recebe DataFrames de KPIs e Alinhamentos, ID da UE selecionada.
+        * Calcula para cada KPI:
+            * `x_Capacidade`: Media dos scores de Capacidade.
+            * `y_Responsabilidade`: Score da Responsabilidade da UE selecionada.
+            * `size_mapped`: Tamanho em pixels (baseado na media dos scores de Direcionador e `SIZE_MAP`).
+            * `color_category`: 'Priorizado'/'Nao Priorizado'/'N/A' (baseado se algum Direcionador associado e priorizado no DB).
+            * Adiciona `_jittered` as coordenadas X e Y para visualizacao.
+        * Retorna o DataFrame de KPIs enriquecido.
+    * `calculate_coverage()`:
+        * Recebe IDs dos KPIs selecionados, Alinhamentos, Dicionarios de Multiplicadores e Detalhes.
+        * Calcula os Scores Estrategicos (Direcionadores e Capacidades) conforme a regra de negocio (Meta 40, Max vs Soma, filtro M/A, divisao por 100, multiplicadores).
+        * Retorna os scores finais e um dicionario com detalhes para o expander.
+    * Contem constantes para cores (`PRIORIZADO_COLOR_MAP`), tamanhos (`SIZE_MAP`), metas (`META_SCORE_*`) e funcoes auxiliares (`map_score_to_level`).
+
+4.4. Paginas Streamlit (`1_Home.py`, `pages/`)
+    * `1_Home.py`: Pagina introdutoria estatica.
+    * `pages/2_Configuracoes.py`:
+        * Usa `st.data_editor` para permitir edicao dos multiplicadores (separados por Direcionador/Capacidade), status Priorizado dos Direcionadores e valores das Linhas dos Quadrantes.
+        * Usa `st.session_state` para guardar os DataFrames originais carregados e comparar com os editados ao salvar.
+        * Chama funcoes de salvamento em `db_utils.py` (`save_direcionador_config`, `save_capacidade_multipliers`, `add_record` para linhas) que implementam o versionamento.
+        * Limpa cache (`st.cache_data.clear()`) e estado (`st.session_state`) e usa `st.rerun()` apos salvar.
+    * `pages/3_Matriz_Aderencia.py`:
+        * Carrega todos os dados necessarios usando funcoes cacheadas de `db_utils.py`.
+        * Usa `st.selectbox` para selecao da UE.
+        * Gerencia o estado da selecao de KPIs (`st.session_state.current_selection`).
+        * Ao mudar a UE: recalcula metricas (`calculate_kpi_metrics_for_plotting`), carrega ultima simulacao salva (`get_latest_simulation`) ou recomendacoes iniciais.
+        * Plota o grafico usando `plotly.graph_objects` (`go.Figure`, `go.Scatter`) com jitter, cores, tamanhos e fundos de quadrante customizados.
+        * Exibe a Tabela Resumo usando `st.metric` e `st.expander` com `st.dataframe` para os detalhes.
+        * Usa `st.data_editor` para a lista selecionavel de KPIs, com filtros (`st.radio`).
+        * Atualiza `st.session_state.current_selection` com base nas edicoes do `st.data_editor` (o rerun automatico do editor atualiza o grafico/tabela).
+        * Botoes "Salvar Parcial" / "Salvar Final" chamam `db_utils.save_simulation()`.
+
+--- 5. SETUP E EXECUCAO ---
+
+1.  **Clone o Repositorio** (se aplicavel).
+2.  **Crie e Ative um Ambiente Virtual:**
+    ```bash
+    python -m venv venv
+    .\venv\Scripts\activate  # Windows
+    # source venv/bin/activate # Linux/Mac
+    ```
+3.  **Instale as Dependencias:**
+    ```bash
+    pip install -r requirements.txt
+    ```
+    *(Certifique-se que `requirements.txt` inclui `streamlit`, `pandas`, `plotly`, `openpyxl`)*
+4.  **APAGUE O BANCO DE DADOS ANTIGO (se existir):** Delete o arquivo `app/data/matriz_aderencia.db`.
+5.  **Execute o Script de Ingestao (UMA VEZ):**
+    ```bash
+    python data/ingest_data.py
+    ```
+    *(Verifique o log no terminal por erros, especialmente WARNs de parsing)*
+6.  **Execute a Aplicacao Streamlit:**
+    ```bash
+    streamlit run 1_Home.py
+    ```
+7.  A aplicacao deve abrir no seu navegador no endereco local (ex: http://localhost:8501).
+
+--- 6. CONSIDERACOES IMPORTANTES ---
+
+* **Parsing de Texto:** A logica de Regex em `ingest_data.py` e fragil. Pequenas mudancas na formatacao do arquivo Excel podem quebrar a ingestao.
+* **Recriacao do Banco:** Sempre que houver mudancas na estrutura das tabelas (em `db_utils.create_tables`), o arquivo `matriz_aderencia.db` PRECISA ser apagado antes de rodar `ingest_data.py`.
+* **Dados Mockados:** As recomendacoes iniciais UE-KPI e o status "Priorizado" inicial dos direcionadores sao gerados aleatoriamente pelo `ingest_data.py` para fins de teste.
+* **Versionamento:** A logica de atualizacao cria novas linhas no banco. O banco pode crescer com muitas edicoes. A leitura sempre pega o ultimo registro com `status='ON'`.
+* **Usuario Fixo:** O ID do usuario para auditoria (`updated_by`) esta fixo como "F0000001". Nao ha sistema de login.
+
+--- 7. PROXIMOS PASSOS / MELHORIAS ---
+
+* Refinar a UX para lidar com grande volume de KPIs (paginacao na lista, filtros mais avancados no grafico).
+* Melhorar a robustez do parsing de texto em `ingest_data.py` ou considerar um formato de entrada mais estruturado.
+* Implementar testes unitarios/integracao, especialmente para os calculos e interacoes com DB.
+* Adicionar tratamento de erros mais detalhado e feedback visual para o usuario.
+* Considerar um sistema de login simples se multiplos usuarios precisarem salvar simulacoes separadamente.
+* Otimizar queries ou calculos se a performance degradar com mais dados.
+
+=========================================================

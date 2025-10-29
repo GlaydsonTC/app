@@ -1,0 +1,63 @@
+RESUMO DO PROJETO: MATRIZ DE ADERENCIA - CONEXAO
+-----------------------------------------------
+
+O QUE E?
+Uma ferramenta visual e interativa para analisar, simular e definir os melhores KPIs (Indicadores Chave de Desempenho) para cada Unidade Estrategica (UE) da organizacao (ex: UEs).
+
+PARA QUE SERVE?
+* Selecionar KPIs alinhados aos objetivos especificos de cada UE.
+* Garantir que os KPIs escolhidos contribuam para a estrategia geral da empresa (Capacidades e Direcionadores).
+* Simular o impacto da inclusao ou exclusao de KPIs na cobertura estrategica antes de finalizar a selecao.
+* Embasar a decisao sobre quais KPIs usar para avaliar o desempenho de cada UE, com dados visuais e quantitativos.
+
+COMO FUNCIONA (REGRAS PRINCIPAIS):
+A ferramenta usa notas de alinhamento (0-100), geralmente calculadas por IA, para medir a aderencia de cada KPI aos seguintes elementos:
+
+1. Grafico de Bolhas (Matriz de Aderencia):
+   - Mostra APENAS os KPIs SELECIONADOS para a UE escolhida no momento.
+   - Eixo X (Horizontal): Alinhamento Medio com Capacidades.
+     - Posicao: Quanto mais a direita, maior o alinhamento medio do KPI com as Capacidades corporativas que ele influencia.
+     - Calculo: Media simples dos scores (0-100) do KPI com todas as suas Capacidades associadas.
+   - Eixo Y (Vertical): Alinhamento com a Responsabilidade da UE.
+     - Posicao: Quanto mais acima, maior o alinhamento do KPI com as responsabilidades especificas da UE SELECIONADA.
+     - Calculo: Score direto (0-100) entre o KPI e a UE selecionada.
+   - Tamanho da Bolha: Alinhamento Medio com Direcionadores.
+     - Tamanho: Bolhas maiores indicam maior alinhamento medio com os Direcionadores estrategicos (focos de mercado).
+     - Calculo: Media simples dos scores (0-100) do KPI com seus Direcionadores associados (categorizado visualmente em Baixo, Medio, Alto).
+   - Cor da Bolha: Indica se o KPI esta alinhado a algum Direcionador PRIORIZADO.
+     - Cor: Cores diferentes (ex: Verde/Laranja vs Azul/Roxo) distinguem KPIs ligados a direcionadores marcados como 'Priorizado' na tela de Configuracoes.
+   - Quadrantes: Linhas (configuraveis) dividem o grafico, ajudando a classificar os KPIs (ex: superior direito = alto alinhamento com Capacidades e Responsabilidade da UE). O fundo de cada quadrante tem uma cor suave diferente.
+
+2. Tabela Resumo (Score Estrategico):
+   - Mede o quao bem o CONJUNTO de KPIs selecionado atinge um "Score Estrategico" (calculado) em relacao a uma Meta (atualmente 40).
+   - Score Direcionadores:
+     - Considera apenas KPIs selecionados com alinhamento Medio/Alto (>=60) aos Direcionadores.
+     - Para cada Direcionador unico coberto, usa a MAIOR nota obtida (dividida por 100) e multiplica pelo Peso (Multiplicador) definido para aquele Direcionador.
+     - Score final = Soma desses valores ponderados. O percentual indica o quanto esse score representa da Meta (40).
+   - Score Capacidades:
+     - Considera apenas KPIs selecionados com alinhamento Medio/Alto (>=60) as Capacidades.
+     - Para cada Capacidade unica coberta, SOMA todas as notas obtidas pelos KPIs (dividido por 100) e multiplica pelo Peso (Multiplicador) definido para aquela Capacidade.
+     - Score final = Soma desses valores ponderados. O percentual indica o quanto esse score representa da Meta (40).
+   - Detalhes: Um botao "Detalhes" abaixo dos scores expande tabelas que mostram o calculo individual para cada Direcionador e Capacidade.
+
+COMO USAR A FERRAMENTA:
+1. Acesse a pagina "Matriz de Aderencia".
+2. Selecione a UE desejada no menu suspenso no topo da pagina.
+3. Observe o grafico e a tabela resumo que carregam com a selecao inicial (KPIs recomendados ou a ultima simulacao parcial salva).
+4. Explore a Lista de KPIs abaixo da tabela resumo:
+   - Analise os scores de alinhamento (colunas: Alinh. Resp., Alinh. Cap., Alinh. Dir.).
+   - Verifique a coluna "Priorizado?" (Cor) e "Rec. Inicial".
+   - Use o filtro ("Todos", "Apenas Recomendados", etc.) para facilitar a visualizacao se a lista for longa.
+5. Simule: Marque ou desmarque KPIs na coluna "Selecionar?".
+   - O grafico de bolhas e a tabela resumo (Scores) se atualizarao AUTOMATICAMENTE para refletir sua selecao.
+6. Salve seu trabalho:
+   - "Salvar Simulacao Parcial": Guarda o estado atual da selecao para voce poder retornar depois. Carregara automaticamente na proxima vez que selecionar esta UE. Salvar uma nova substitui a anterior.
+   - "Salvar Composicao Final": Grava a selecao atual como a definitiva para a UE. Limpa as simulacoes parciais anteriores.
+
+CONFIGURACOES:
+Na pagina "Configuracoes", voce pode:
+* Ajustar os Pesos (Multiplicadores) de cada Direcionador e Capacidade individualmente.
+* Marcar/desmarcar quais Direcionadores sao considerados "Priorizados" (isso muda a cor das bolhas no grafico da Matriz).
+* Ajustar as posicoes das Linhas que dividem os Quadrantes no grafico.
+
+Este resumo foca no entendimento do usuario final sobre o proposito e o uso da ferramenta.
