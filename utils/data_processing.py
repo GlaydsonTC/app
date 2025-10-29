@@ -18,8 +18,8 @@ SIZE_MAP = {
 }
 
 # Metas para Tabela Resumo
-META_SCORE_DIRECIONADORES = 40.0
-META_SCORE_CAPACIDADES = 40.0
+META_SCORE_DIRECIONADORES = 20.0
+META_SCORE_CAPACIDADES = 20.0
 
 
 def map_score_to_level(score):
@@ -63,6 +63,8 @@ def calculate_kpi_metrics_for_plotting(all_kpis_df, all_alignments_df, dir_detai
     # 1. Calcular Média Ponderada de Capacidades (Eixo X)
     cap_aligns = all_alignments_df[all_alignments_df['alignment_type'] == 'Capacidade'].copy()
     avg_pondered_scores = pd.DataFrame() # Dataframe final
+    # Inicializa o DF para evitar o UnboundLocalError se o bloco 'if' for pulado
+    sum_pondered_scores = pd.DataFrame(columns=['kpi_id', 'x_Capacidade'])
 
     # Prepara DF com nomes de capacidade para o Top 3
     cap_details_df = pd.DataFrame.from_dict(cap_details_dict, orient='index').reset_index().rename(columns={'index': 'target_id', 'nome': 'capacidade_nome'})
@@ -78,14 +80,15 @@ def calculate_kpi_metrics_for_plotting(all_kpis_df, all_alignments_df, dir_detai
         cap_aligns_adherent = cap_aligns[cap_aligns['adherence'] > 0].copy()
 
         if not cap_aligns_adherent.empty:
-            # Calcula o score ponderado: (Score_Alinhamento / 100) * Peso_Aderencia_UE
             cap_aligns_adherent['pondered_score'] = (cap_aligns_adherent['score'] / 100.0) * cap_aligns_adherent['adherence']
+            # Calcula o score ponderado: (Score_Alinhamento / 100) * Peso_Aderencia_UE
+            sum_pondered_scores = cap_aligns_adherent.groupby('kpi_id')['pondered_score'].sum()
 
-            # Agrupa por KPI e calcula a MÉDIA dos scores ponderados
-            avg_pondered_scores = cap_aligns_adherent.groupby('kpi_id')['pondered_score'].mean()
+            # Escala de volta (Soma * 100)
+            sum_pondered_scores = (sum_pondered_scores * 100).reset_index(name='x_Capacidade')
 
-            # Escala de volta para 0-100
-            avg_pondered_scores = (avg_pondered_scores * 100).reset_index(name='x_Capacidade')
+            # # Escala de volta para 0-100
+            # avg_pondered_scores = (avg_pondered_scores * 100).reset_index(name='x_Capacidade')
 
             # Junta os nomes das capacidades para o Top 3
             cap_aligns_adherent = pd.merge(
@@ -101,8 +104,8 @@ def calculate_kpi_metrics_for_plotting(all_kpis_df, all_alignments_df, dir_detai
         print("WARN: DataFrame de alinhamentos de capacidade vazio ou dicionário de aderência vazio.")
 
     # Garante que o DataFrame exista mesmo se vazio, para o merge
-    if avg_pondered_scores.empty:
-        avg_pondered_scores = pd.DataFrame(columns=['kpi_id', 'x_Capacidade'])
+    if sum_pondered_scores.empty:
+        sum_pondered_scores = pd.DataFrame(columns=['kpi_id', 'x_Capacidade'])
         
     # 2. Obter Score de Responsabilidade (Eixo Y)
     resp_scores = all_alignments_df[
@@ -180,7 +183,7 @@ def calculate_kpi_metrics_for_plotting(all_kpis_df, all_alignments_df, dir_detai
     # --- FIM DO AJUSTE ---
     
     # Juntar tudo
-    df_plot = pd.merge(all_kpis_df, avg_pondered_scores, on='kpi_id', how='left')
+    df_plot = pd.merge(all_kpis_df, sum_pondered_scores, on='kpi_id', how='left')
     df_plot = pd.merge(df_plot, resp_scores, on='kpi_id', how='left')
     df_plot = pd.merge(df_plot, avg_dir_scores, on='kpi_id', how='left')
     df_plot = pd.merge(df_plot, kpi_priorizado_status, on='kpi_id', how='left')
@@ -211,7 +214,7 @@ def calculate_kpi_metrics_for_plotting(all_kpis_df, all_alignments_df, dir_detai
     y_jitter = np.random.randn(len(df_plot)) * jitter_strength
 
     # Aplica o jitter, garantindo que não saia muito dos limites 0-100
-    df_plot['x_Capacidade_jittered'] = np.clip(df_plot['x_Capacidade'] + x_jitter, 0, 100)
+    df_plot['x_Capacidade_jittered'] = np.clip(df_plot['x_Capacidade'] + x_jitter, 0, None)
     df_plot['y_Responsabilidade_jittered'] = np.clip(df_plot['y_Responsabilidade'] + y_jitter, 0, 100)
     # <<<<<<< FIM DO BLOCO JITTER >>>>>>>
 

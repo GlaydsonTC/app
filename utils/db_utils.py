@@ -227,7 +227,8 @@ def create_tables():
             adherence_id INTEGER PRIMARY KEY AUTOINCREMENT,
             ue_id INTEGER NOT NULL,
             capacidade_id INTEGER NOT NULL,
-            adherence_score REAL NOT NULL DEFAULT 0.0, -- O valor normalizado (0.05 a 1.0)
+            adherence_score REAL NOT NULL DEFAULT 0.0, -- Valor BRUTO da coluna ADERÊNCIA do XLSX
+            adherence_ajustado REAL NOT NULL DEFAULT 0.0, -- Valor normalizado (score / max(score))
             created_at TEXT,
             updated_at TEXT,
             updated_by TEXT,
@@ -928,7 +929,7 @@ def get_ue_capability_adherence_dict():
     Retorna um dicionário com a aderência (relativizada) de cada capacidade por UE.
     Formato: {(ue_id, capacidade_id): adherence_score} 
     """
-    query = "SELECT ue_id, capacidade_id, adherence_score FROM ue_capability_adherence WHERE status = 'ON'"
+    query = "SELECT ue_id, capacidade_id, adherence_ajustado AS adherence_score FROM ue_capability_adherence WHERE status = 'ON'"
     rows = execute_query(query, fetch_all=True)
     return {(row['ue_id'], row['capacidade_id']): row['adherence_score'] for row in rows} if rows else {}
 
@@ -968,69 +969,188 @@ def get_adherence_editor_df(ue_id):
     return pd.DataFrame(columns=['capacidade_id', 'nome_capacidade', 'adherence_id', 'adherence_score'])
 
 # Bloco 2: Nova função de SALVAMENTO
+# def save_ue_capability_adherence(edited_df, original_df, ue_id, user=DEFAULT_USER):
+#     """
+#     Salva as alterações dos scores de aderência de capacidade para uma UE.
+#     Implementa a lógica de versionamento (desativa antigo, cria novo).
+#     Retorna (updates_made, success)
+#     """
+#     updates_made = 0
+#     errors = 0
+
+#     # Junta os DFs pelo índice para garantir a comparação correta
+#     # Prepara os DFs para junção usando 'nome_capacidade' como chave
+#     original_indexed = original_df.set_index('nome_capacidade')
+#     edited_indexed = edited_df.set_index('nome_capacidade')
+
+#     # Junta os DFs usando a chave 'nome_capacidade'
+#     comparison_df = original_indexed.join(edited_indexed, lsuffix='_orig', rsuffix='_edit')
+
+#     for index, row in comparison_df.iterrows():
+#         # 'index' agora é o 'nome_capacidade'
+#         capacidade_id = row['capacidade_id'] # ID da capacidade (do DF original)
+#         adherence_id = row['adherence_id'] # ID da linha de aderência (do DF original)
+
+#         # Pega o score original e o adherence_id (pode ser None)
+#         original_score = float(row['adherence_score_orig'])
+
+#         # Pega o novo score do editor
+#         new_score = float(row['adherence_score_edit'])
+
+#         # Validação
+#         if pd.isna(new_score) or not (0.0 <= new_score <= 1.0):
+#             st.warning(f"Valor inválido '{new_score}' para '{index}'. Deve ser entre 0.0 e 1.0. Ignorando.") # 'index' é o nome_capacidade
+#             continue 
+
+#         # Arredonda para evitar problemas com float (ex: 0.1 vs 0.10000001)
+#         if round(original_score, 5) != round(new_score, 5):
+#             print(f"Atualizando aderência para UE {ue_id}, Cap {capacidade_id}: {original_score} -> {new_score}")
+#             updates_made += 1
+
+#             # 1. Desativa o registro antigo, se ele existia (adherence_id não é nulo)
+#             if pd.notna(adherence_id):
+#                 rowcount = _deactivate_record('ue_capability_adherence', 'adherence_id', int(adherence_id), user)
+#                 if rowcount is None:
+#                     st.error(f"Erro de DB ao desativar aderência antiga ID {adherence_id}.")
+#                     errors += 1
+#                     continue # Pula a inserção se desativação falhou
+
+#             # 2. Adiciona o novo registro (mesmo que seja 0.0, cria o registro explícito)
+#             new_data = {
+#                 'ue_id': ue_id,
+#                 'capacidade_id': capacidade_id,
+#                 'adherence_score': new_score
+#             }
+#             if not add_record('ue_capability_adherence', new_data, user):
+#                 st.error(f"Erro ao inserir nova aderência para UE {ue_id}, Cap {capacidade_id}.")
+#                 errors += 1
+
+#     if errors > 0:
+#         st.error(f"Ocorreram {errors} erros ao salvar aderências.")
+#     if updates_made > 0:
+#         st.success(f"{updates_made} scores de aderência atualizados com sucesso!")
+#     elif errors == 0:
+#         st.info("Nenhuma alteração detectada nos scores de aderência.")
+
+#     return updates_made, errors == 0
+
 def save_ue_capability_adherence(edited_df, original_df, ue_id, user=DEFAULT_USER):
     """
     Salva as alterações dos scores de aderência de capacidade para uma UE.
-    Implementa a lógica de versionamento (desativa antigo, cria novo).
+    Implementa a lógica de versionamento E recalcula o 'adherence_ajustado'.
     Retorna (updates_made, success)
     """
     updates_made = 0
     errors = 0
+    conn = None # Definir conn aqui para uso no finally
+    
+    try:
+        # --- 1. PREPARAR DADOS PARA COMPARAÇÃO (Resolvendo o KeyError) ---
+        
+        # 'original_df' tem: ['capacidade_id', 'nome_capacidade', 'adherence_id', 'adherence_score']
+        # 'edited_df' tem: ['nome_capacidade', 'adherence_score'] (e índice embaralhado)
 
-    # Junta os DFs pelo índice para garantir a comparação correta
-    comparison_df = original_df.join(edited_df, lsuffix='_orig', rsuffix='_edit')
+        # Seleciona colunas-chave do original e renomeia
+        original_map = original_df[['nome_capacidade', 'capacidade_id', 'adherence_id', 'adherence_score']].copy()
+        original_map = original_map.rename(columns={'adherence_score': 'adherence_score_orig'})
 
-    for index, row in comparison_df.iterrows():
-        capacidade_id = row['capacidade_id_orig'] # ID da capacidade
+        # Renomeia a coluna do editado para o merge
+        edited_data = edited_df[['nome_capacidade', 'adherence_score']].copy()
+        edited_data = edited_data.rename(columns={'adherence_score': 'adherence_score_edit'})
 
-        # Pega o score original e o adherence_id (pode ser None)
-        original_score = float(row['adherence_score_orig'])
-        adherence_id = row['adherence_id_orig'] # ID da *linha* de aderência
+        # Faz o merge usando 'nome_capacidade' como chave. Isso é robusto à ordenação.
+        comparison_df = pd.merge(original_map, edited_data, on='nome_capacidade', how='left')
 
-        # Pega o novo score do editor
-        new_score = float(row['adherence_score_edit'])
+        # --- 2. APLICAR MUDANÇAS (Salvando o score bruto) ---
+        for index, row in comparison_df.iterrows():
+            # Validação NaN (se o merge falhar, pode dar NaN)
+            if pd.isna(row['adherence_score_edit']):
+                st.warning(f"Ignorando '{row['nome_capacidade']}' devido a erro de merge interno.")
+                continue
 
-        # Validação
-        if pd.isna(new_score) or not (0.0 <= new_score <= 1.0):
-            st.warning(f"Valor inválido '{new_score}' para '{row['nome_capacidade_orig']}'. Deve ser entre 0.0 e 1.0. Ignorando.")
-            continue # Pula esta linha
+            capacidade_id = row['capacidade_id']
+            adherence_id = row['adherence_id'] # Pode ser NaN se não existia
+            original_score = float(row['adherence_score_orig'])
+            new_score = float(row['adherence_score_edit']) # O novo score BRUTO
 
-        # Arredonda para evitar problemas com float (ex: 0.1 vs 0.10000001)
-        if round(original_score, 5) != round(new_score, 5):
-            print(f"Atualizando aderência para UE {ue_id}, Cap {capacidade_id}: {original_score} -> {new_score}")
-            updates_made += 1
+            # Se o score mudou, versiona o registro
+            if round(original_score, 5) != round(new_score, 5):
+                print(f"Atualizando aderência (bruta) para UE {ue_id}, Cap {capacidade_id}: {original_score} -> {new_score}")
+                updates_made += 1
 
-            # 1. Desativa o registro antigo, se ele existia (adherence_id não é nulo)
-            if pd.notna(adherence_id):
-                rowcount = _deactivate_record('ue_capability_adherence', 'adherence_id', int(adherence_id), user)
-                if rowcount is None:
-                    st.error(f"Erro de DB ao desativar aderência antiga ID {adherence_id}.")
+                # 2a. Desativa o registro antigo, se ele existia
+                if pd.notna(adherence_id):
+                    rowcount = _deactivate_record('ue_capability_adherence', 'adherence_id', int(adherence_id), user)
+                    if rowcount is None:
+                        st.error(f"Erro de DB ao desativar aderência antiga ID {adherence_id}.")
+                        errors += 1
+                        continue # Pula a inserção se desativação falhou
+
+                # 2b. Adiciona o novo registro (com score bruto)
+                # O 'adherence_ajustado' será calculado no Passo 3
+                new_data = {
+                    'ue_id': ue_id,
+                    'capacidade_id': capacidade_id,
+                    'adherence_score': new_score, # Salva o novo score bruto
+                    'adherence_ajustado': 0.0 # Valor temporário
+                }
+                if not add_record('ue_capability_adherence', new_data, user):
+                    st.error(f"Erro ao inserir nova aderência para UE {ue_id}, Cap {capacidade_id}.")
                     errors += 1
-                    continue # Pula a inserção se desativação falhou
 
-            # 2. Adiciona o novo registro (mesmo que seja 0.0, cria o registro explícito)
-            new_data = {
-                'ue_id': ue_id,
-                'capacidade_id': capacidade_id,
-                'adherence_score': new_score
-            }
-            if not add_record('ue_capability_adherence', new_data, user):
-                st.error(f"Erro ao inserir nova aderência para UE {ue_id}, Cap {capacidade_id}.")
-                errors += 1
+        if errors > 0:
+            raise Exception("Ocorreram erros ao salvar os scores brutos.")
+
+        # --- 3. RECALCULAR NORMALIZAÇÃO (Resolvendo o Bug Funcional) ---
+        # Se alguma mudança foi feita, precisamos recalcular o 'adherence_ajustado'
+        # A normalização é baseada no MAX de *toda a tabela*, não apenas da UE.
+        
+        conn = get_connection()
+        if conn is None:
+            raise Exception("Não foi possível conectar ao DB para recálculo.")
+            
+        # 3a. Pega o MAX(score_bruto) de toda a tabela ativa
+        max_score_query = "SELECT MAX(adherence_score) as max_val FROM ue_capability_adherence WHERE status = 'ON'"
+        max_score_result = pd.read_sql_query(max_score_query, conn)
+        max_aderencia = max_score_result['max_val'].iloc[0]
+
+        if max_aderencia is None or max_aderencia == 0:
+            print("AVISO: Max aderência é 0. Não é possível normalizar.")
+            return updates_made, errors == 0 # Sai se não pode normalizar
+
+        # 3b. Atualiza TODOS os registros de 'adherence_ajustado' (ativos)
+        # O SQLite não permite update com 'FROM' facilmente, então fazemos em duas queries
+        
+        # Pega todos os IDs e scores brutos ativos
+        all_active_query = "SELECT adherence_id, adherence_score FROM ue_capability_adherence WHERE status = 'ON'"
+        all_active_df = pd.read_sql_query(all_active_query, conn)
+        
+        # Calcula o novo valor ajustado
+        all_active_df['adherence_ajustado_novo'] = all_active_df['adherence_score'] / max_aderencia
+        
+        # Atualiza o banco (em batch)
+        update_query = "UPDATE ue_capability_adherence SET adherence_ajustado = ? WHERE adherence_id = ?"
+        params = [(row['adherence_ajustado_novo'], row['adherence_id']) for index, row in all_active_df.iterrows()]
+        
+        cursor = conn.cursor()
+        cursor.executemany(update_query, params)
+        conn.commit()
+        print(f"Recálculo de 'adherence_ajustado' concluído para {len(params)} registros. Max Bruto: {max_aderencia}")
+
+    except Exception as e:
+        st.error(f"Erro no processo de salvar aderência: {e}")
+        errors += 1
+        if conn:
+            conn.rollback()
+    finally:
+        if conn:
+            conn.close()
 
     if errors > 0:
         st.error(f"Ocorreram {errors} erros ao salvar aderências.")
     if updates_made > 0:
-        st.success(f"{updates_made} scores de aderência atualizados com sucesso!")
+        st.success(f"{updates_made} scores de aderência atualizados e normalização recalculada!")
     elif errors == 0:
         st.info("Nenhuma alteração detectada nos scores de aderência.")
 
     return updates_made, errors == 0
-
-# Exemplo de chamada para criar tabelas (REMOVER ou COMENTAR após a primeira execução)
-# if __name__ == "__main__":
-#    if not os.path.exists(DATABASE_NAME):
-#        print("Banco de dados não encontrado, criando tabelas...")
-#        create_tables()
-#    else:
-#        print("Banco de dados já existe.")

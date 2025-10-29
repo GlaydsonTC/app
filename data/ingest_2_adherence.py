@@ -89,7 +89,17 @@ def ingest_adherence_data():
         return
 
     # 3. Aplicar Normalização (0.05 a 1.0)
-    df = normalize_scores(df, col_name='ADERÊNCIA')
+    # 3. Calcular Normalização (dividir pelo máximo)
+    # Garante que a coluna ADERÊNCIA é numérica
+    df['ADERÊNCIA'] = pd.to_numeric(df['ADERÊNCIA'], errors='coerce').fillna(0)
+    
+    max_aderencia = df['ADERÊNCIA'].max()
+    
+    if max_aderencia > 0:
+        df['adherence_ajustado'] = df['ADERÊNCIA'] / max_aderencia
+    else:
+        # Evita divisão por zero se todos os valores forem 0
+        df['adherence_ajustado'] = 0.0
 
     # 4. Inserir dados
     print("Iniciando inserção/atualização de dados de aderência...")
@@ -117,7 +127,8 @@ def ingest_adherence_data():
             continue
 
         normalized_cap_name = normalize_capacidade_name(cap_name)
-        score = row['normalized_score']
+        raw_score = row['ADERÊNCIA']
+        adjusted_score = row['adherence_ajustado']
 
         # Busca IDs
         ue_id = ue_map.get(ue_name)
@@ -136,7 +147,8 @@ def ingest_adherence_data():
         data = {
             'ue_id': ue_id,
             'capacidade_id': cap_id,
-            'adherence_score': score
+            'adherence_score': raw_score,       
+            'adherence_ajustado': adjusted_score 
         }
         
         if db_utils.add_record('ue_capability_adherence', data, user=DEFAULT_USER):

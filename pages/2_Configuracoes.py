@@ -62,7 +62,7 @@ if 'original_dir_mult_df' in st.session_state and isinstance(st.session_state.or
     edited_dir_mult_df = st.data_editor(
         df_to_edit_dir,
         key="editor_dir_multiplicadores",
-        use_container_width=True, # <<<< ALTERE AQUI
+        width='stretch', # <<<< ALTERE AQUI
         column_config=dir_column_config, 
         hide_index=True,
         num_rows="fixed"
@@ -134,7 +134,7 @@ if 'original_cap_mult_df' in st.session_state and isinstance(st.session_state.or
         edited_cap_mult_df = st.data_editor(
             df_to_edit_cap, # CORRIGIDO
             key="editor_cap_multiplicadores",
-            use_container_width=True, # <<<< ALTERE AQUI
+            width='stretch', # <<<< ALTERE AQUI
             column_config=cap_column_config, # CORRIGIDO
             hide_index=True,
             num_rows="fixed"
@@ -212,7 +212,8 @@ if 'ues_df' in st.session_state and not st.session_state.ues_df.empty:
         original_df = st.session_state[ue_key]
         
         # Prepara o DataFrame para edição
-        df_to_edit = original_df[['nome_capacidade', 'adherence_score']].copy()
+        df_to_edit_base = original_df[['nome_capacidade', 'adherence_score']].copy()
+        df_to_edit = df_to_edit_base.sort_values(by='adherence_score', ascending=False)
         
         # Define a configuração da coluna
         adherence_column_config = {
@@ -223,8 +224,8 @@ if 'ues_df' in st.session_state and not st.session_state.ues_df.empty:
                 step=0.01, 
                 required=True, 
                 min_value=0.0, 
-                max_value=1.0,
-                help="Valor entre 0.0 e 1.0. A soma para a UE não precisa ser 1.0 (a lógica de ingestão original normaliza, mas aqui permitimos edição manual)."
+                #max_value=1.0,
+                help="Score bruto de aderência (ex: 11, 50, 100). O valor ajustado (0.0-1.0) será recalculado automaticamente." 
             )
         }
 
@@ -232,7 +233,7 @@ if 'ues_df' in st.session_state and not st.session_state.ues_df.empty:
         edited_adherence_df = st.data_editor(
             df_to_edit,
             key=f"editor_adherence_{selected_ue_id_adherence}",
-            use_container_width=True,
+            width='stretch',
             column_config=adherence_column_config,
             hide_index=True,
             num_rows="dynamic" # Permite que todas as capacidades sejam mostradas
@@ -240,11 +241,42 @@ if 'ues_df' in st.session_state and not st.session_state.ues_df.empty:
 
         # 4. Botão de Salvar
         if st.button("Salvar Aderência da UE", key=f"save_adherence_{selected_ue_id_adherence}"):
+            
+            # --- INÍCIO DO LOGGING DE DEPURAÇÃO ---
+            st.info("Iniciando salvamento... Verificando DataFrames (ver console/terminal para detalhes).")
+            print("\n--- DEBUG: DADOS ANTES DE SALVAR (Aderência) ---")
+            
+            try:
+                if 'original_df' in locals() and original_df is not None:
+                    print("original_df (do session_state) - Colunas:")
+                    print(original_df.columns)
+                    st.write("`original_df` (do session_state) - Colunas:", original_df.columns)
+                    print(original_df.head(2)) # Mostra as primeiras 2 linhas
+                else:
+                    print("ERRO: original_df não foi encontrado.")
+                    st.error("Erro interno: `original_df` não encontrado.")
+
+                if 'edited_adherence_df' in locals() and edited_adherence_df is not None:
+                    print("edited_adherence_df (do data_editor) - Colunas:")
+                    print(edited_adherence_df.columns)
+                    st.write("`edited_adherence_df` (do data_editor) - Colunas:", edited_adherence_df.columns)
+                    print(edited_adherence_df.head(2)) # Mostra as primeiras 2 linhas
+                else:
+                    print("ERRO: edited_adherence_df não foi encontrado.")
+                    st.error("Erro interno: `edited_adherence_df` não encontrado.")
+                
+                print("--- FIM DO DEBUG ---\n")
+            except Exception as e:
+                st.error(f"Erro DURANTE o logging: {e}")
+            # --- FIM DO LOGGING DE DEPURAÇÃO ---
+
             try:
                 # Chama a nova função de salvamento em db_utils
+                # CORREÇÃO: Passa os DataFrames "limpos" (sem .set_index())
+                # A função 'save_ue_capability_adherence' agora lida com a lógica de junção.
                 updates_made, success = db_utils.save_ue_capability_adherence(
-                    edited_df=edited_adherence_df.set_index(original_df.index), # Garante que os índices correspondam
-                    original_df=original_df.set_index(original_df.index),
+                    edited_df=edited_adherence_df, 
+                    original_df=original_df,
                     ue_id=selected_ue_id_adherence,
                     user=USER_ID
                 )
@@ -293,7 +325,7 @@ df_to_edit_lines = df_to_edit_lines.join(df_linhas_atuais_id, on='Eixo') # ID fi
 edited_lines_df = st.data_editor(
     df_to_edit_lines,
     key="editor_linhas",
-    use_container_width=True,
+    width='stretch',
     column_config=lines_column_config,
     hide_index=True,
     num_rows="fixed"

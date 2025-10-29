@@ -45,21 +45,22 @@ def load_all_data():
 
     return all_kpis_df, all_alignments_df, initial_recommendations_df, ues_df, \
         multiplier_dict, quadrant_lines_dict, dir_details_dict, cap_details_dict, \
-        ue_capability_adherence_dict == load_all_data() 
+        ue_capability_adherence_dict
 
 try:
     all_kpis_df, all_alignments_df, initial_recommendations_df, ues_df, \
-    multiplier_dict, quadrant_lines_dict, dir_details_dict, cap_details_dict = load_all_data()
+    multiplier_dict, quadrant_lines_dict, dir_details_dict, cap_details_dict, \
+    ue_capability_adherence_dict = load_all_data()
 except Exception as e:
     st.error(f"Erro fatal ao carregar dados iniciais: {e}")
-    st.stop() # Impede a execução do restante da página
+    st.stop() 
 
 # --- Estado da Sessão ---
 if 'current_selection' not in st.session_state: st.session_state.current_selection = {}
 if 'selected_ue_id' not in st.session_state: st.session_state.selected_ue_id = None
 if 'selected_ue_name' not in st.session_state: st.session_state.selected_ue_name = None
 if 'kpis_plot_df' not in st.session_state: st.session_state.kpis_plot_df = pd.DataFrame()
-if 'sb_selected_ue' not in st.session_state: st.session_state.sb_selected_ue = "" # Garante que a chave existe
+if 'sb_selected_ue' not in st.session_state: st.session_state.sb_selected_ue = "" 
 
 # --- Filtro de UE ---
 ue_name_list = [""] + sorted(ues_df['nome_ue'].tolist())
@@ -129,6 +130,20 @@ if selected_ue_name_from_box:
         # --- Gráfico de Bolhas (ATUALIZADO) ---
         st.subheader(f"Matriz de Aderência ({len(kpis_to_plot)} KPIs selecionados)")
         
+        # --- INÍCIO DA MODIFICAÇÃO: LIMITE X DINÂMICO / LIMITE Y FIXO ---
+        # Define os limites do gráfico
+        plot_max_x = 100.0
+        plot_max_y = 105.0 # Fixo em 105 (100 + 5 de margem)
+
+        if not kpis_to_plot.empty:
+            # Pega o valor máximo de X e adiciona uma margem (ex: 5%)
+            # Garante que o mínimo seja 100
+            plot_max_x = max(100.0, kpis_to_plot['x_Capacidade_jittered'].max() * 1.05)
+        
+        # Arredonda para cima para garantir que a margem funcione
+        plot_max_x = np.ceil(plot_max_x)
+        # --- FIM DA MODIFICAÇÃO ---
+        
         fig = go.Figure()
 
         # Adicionar Shapes dos Quadrantes
@@ -136,11 +151,11 @@ if selected_ue_name_from_box:
         line_y = quadrant_lines_dict.get('Y', 50.0)
         fig.add_shape(type="rect", xref="x", yref="y", x0=0, y0=0, x1=line_x, y1=line_y,
                       fillcolor=QUAD_COLORS['bottom_left'], layer="below", line_width=0, opacity=0.5)
-        fig.add_shape(type="rect", xref="x", yref="y", x0=line_x, y0=0, x1=100, y1=line_y,
+        fig.add_shape(type="rect", xref="x", yref="y", x0=line_x, y0=0, x1=plot_max_x, y1=line_y,
                       fillcolor=QUAD_COLORS['bottom_right'], layer="below", line_width=0, opacity=0.5)
-        fig.add_shape(type="rect", xref="x", yref="y", x0=0, y0=line_y, x1=line_x, y1=100,
+        fig.add_shape(type="rect", xref="x", yref="y", x0=0, y0=line_y, x1=line_x, y1=plot_max_y,
                       fillcolor=QUAD_COLORS['top_left'], layer="below", line_width=0, opacity=0.5)
-        fig.add_shape(type="rect", xref="x", yref="y", x0=line_x, y0=line_y, x1=100, y1=100,
+        fig.add_shape(type="rect", xref="x", yref="y", x0=line_x, y0=line_y, x1=plot_max_x, y1=plot_max_y,
                       fillcolor=QUAD_COLORS['top_right'], layer="below", line_width=0, opacity=0.5)
 
         if not kpis_to_plot.empty:
@@ -159,7 +174,7 @@ if selected_ue_name_from_box:
                     ),
                     name=color_cat, 
                     text=group_df['indicador'], 
-                    # --- AJUSTE: Adicionado top_3_drivers_hover ao customdata ---
+                    # --- Adicionado top_3_drivers_hover ao customdata ---
                     customdata=np.stack((
                         group_df['x_Capacidade'], 
                         group_df['y_Responsabilidade'], 
@@ -167,16 +182,16 @@ if selected_ue_name_from_box:
                         group_df['size_category'], 
                         group_df['responsabilidade_level'],
                         group_df['top_3_drivers_hover'],
-                        roup_df['top_3_caps_hover']
-                    ), axis=-1), 
-                    # --- AJUSTE: Atualizado hovertemplate ---
+                        group_df['top_3_caps_hover'] 
+                    ), axis=-1),
+                    # --- Atualizado hovertemplate ---
                     hovertemplate=(
                         "<b>%{text}</b><br><br>" +
                         "Alinh. Capacidades (Eixo X): %{customdata[0]:.1f}<br>" +
                         f"Alinh. Responsabilidade (Eixo Y): %{{customdata[1]:.1f}} (Nível: %{{customdata[4]}})<br>" +
                         "Alinh. Direcionadores (Tamanho): %{customdata[2]:.1f} (Nível: %{customdata[3]})" +
                         "<br><br><b>Top Direcionadores:</b><br>%{customdata[5]}" +
-                        "<br><b>Top Capacidades (Aderentes):</b><br>%{customdata[6]}" +
+                        "<br><b>Top Capacidades:</b><br>%{customdata[6]}" +
                         "<extra></extra>"
                     )
                 ))
@@ -197,14 +212,14 @@ if selected_ue_name_from_box:
         fig.update_layout(
             xaxis_title="Alinhamento Médio com Capacidades (Eixo X)",
             yaxis_title=f"Alinh. Responsabilidade ({st.session_state.selected_ue_name}) (Eixo Y)",
-            xaxis=dict(range=[-5, 105]), # Margem
+            xaxis=dict(range=[-5, None]), # Margem
             yaxis=dict(range=[-5, 105]), # Margem
             margin=dict(l=20, r=20, t=40, b=20),
             legend_title_text='Direcionador Priorizado',
             showlegend=True,
             height=600
         )
-        st.plotly_chart(fig, use_container_width=True) # Plotly usa use_container_width
+        st.plotly_chart(fig, width='stretch')
         st.caption("O *tamanho* da bolha representa o Alinhamento Médio com Direcionadores (Baixo/Médio/Alto).")
 
         # Adiciona legenda de tamanho aprimorada
@@ -218,7 +233,7 @@ if selected_ue_name_from_box:
         st.divider()
 
         # --- Tabela Resumo ---
-        st.subheader(f"Cálculo de Cobertura Estratégica (Metas = {data_processing.META_SCORE_DIRECIONADORES})")
+        st.subheader("Cálculo de Cobertura Estratégica")
         summary_scores, coverage_details = data_processing.calculate_coverage(
             selected_kpi_ids_list,
             all_alignments_df,
@@ -232,13 +247,13 @@ if selected_ue_name_from_box:
         col_sum1, col_sum2 = st.columns(2)
         with col_sum1:
             st.metric(
-                label=f"Score Direcionadores (Meta {data_processing.META_SCORE_DIRECIONADORES})",
+                label=f"Score Direcionadores (Equilíbrio {data_processing.META_SCORE_DIRECIONADORES})",
                 value=f"{summary_scores['direcionadores_score']}",
                 delta=f"{summary_scores['direcionadores_pct']}% da Meta"
             )
         with col_sum2:
             st.metric(
-                label=f"Score Capacidades (Meta {data_processing.META_SCORE_CAPACIDADES})",
+                label=f"Score Capacidades (Equilíbrio {data_processing.META_SCORE_CAPACIDADES})",
                 value=f"{summary_scores['capacidades_score']}",
                 delta=f"{summary_scores['capacidades_pct']}% da Meta"
             )
@@ -248,7 +263,7 @@ if selected_ue_name_from_box:
             if not df_details_dir.empty:
                 st.markdown("**Direcionadores** (Considera apenas KPIs selecionados com alinhamento M/A; usa score Máximo)")
                 df_details_dir = df_details_dir.sort_values(by='Coberto (M/A)', ascending=False)
-                st.dataframe(df_details_dir, use_container_width=True) # CORRIGIDO: width='stretch' -> use_container_width=True
+                st.dataframe(df_details_dir, width='stretch') 
             else:
                 st.markdown("**Direcionadores**: Nenhum direcionador encontrado.")
 
@@ -256,7 +271,7 @@ if selected_ue_name_from_box:
             if not df_details_cap.empty:
                 st.markdown("**Capacidades** (Considera apenas KPIs selecionados com alinhamento M/A; Soma os scores)")
                 df_details_cap = df_details_cap.sort_values(by='Coberto (M/A)', ascending=False)
-                st.dataframe(df_details_cap, use_container_width=True) # CORRIGIDO: width='stretch' -> use_container_width=True
+                st.dataframe(df_details_cap, width='stretch') 
             else:
                 st.markdown("**Capacidades**: Nenhuma capacidade encontrada.")
                 
@@ -323,7 +338,7 @@ if selected_ue_name_from_box:
             "Priorizado": st.column_config.TextColumn("Priorizado? (Cor)", disabled=True),
             "Recomendado": st.column_config.TextColumn("Recomendado?", disabled=True),
             "Top Direcionadores": st.column_config.TextColumn("Top Direcionadores", disabled=True, width="medium"), 
-            "Top Capacidades": st.column_config.TextColumn("Top Capacidades (Aderentes)", disabled=True, width="medium"), 
+            "Top Capacidades": st.column_config.TextColumn("Top Capacidades", disabled=True, width="medium"), 
             "Selecionado": st.column_config.CheckboxColumn("Selecionar?", default=False)
         }
 
@@ -334,7 +349,7 @@ if selected_ue_name_from_box:
                 'Top Capacidades', 'Selecionado' 
             ]],
             key=f"kpi_selector_{st.session_state.selected_ue_id}",
-            use_container_width=True, 
+            width='stretch',
             column_config=editor_column_config,
             disabled=['indicador', 'Score Resp.', 'Score Cap.', 'Score Dir. (Médio)', 
                 'Priorizado', 'Recomendado', 'Top Direcionadores', 
